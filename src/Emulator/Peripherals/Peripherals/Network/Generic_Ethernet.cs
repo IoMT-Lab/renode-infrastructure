@@ -46,44 +46,61 @@ namespace Antmicro.Renode.Peripherals.Network
 
         public bool Send(byte[] frameData, bool addCrc = false, int minFrameSize = 0)
         {
-            this.Log(LogLevel.Noisy, "Sending frame with length {0} bytes", frameData.Length);
-            if(frameData.Length < minFrameSize)
+            if(LinkUp)
             {
-                this.Log(LogLevel.Noisy, "Frame length is less than minimum frame size ({0} bytes), padding with zeros", minFrameSize);
-                var newFrameData = new byte[minFrameSize];
-                Array.Copy(frameData, newFrameData, frameData.Length);
-                frameData = newFrameData;
-            }
+                this.Log(LogLevel.Noisy, "Sending frame with length {0} bytes", frameData.Length);
+                if(frameData.Length < minFrameSize)
+                {
+                    this.Log(LogLevel.Noisy, "Frame length is less than minimum frame size ({0} bytes), padding with zeros", minFrameSize);
+                    var newFrameData = new byte[minFrameSize];
+                    Array.Copy(frameData, newFrameData, frameData.Length);
+                    frameData = newFrameData;
+                }
 
-            if(EthernetFrame.TryCreateEthernetFrame(frameData, addCrc, out var frame))
+                if(EthernetFrame.TryCreateEthernetFrame(frameData, addCrc, out var frame))
+                {
+                    FrameReady?.Invoke(frame);
+                    return true;
+                }
+            }
+            else
             {
-                FrameReady?.Invoke(frame);
-                return true;
+                this.Log(LogLevel.Noisy, "Link is down, dropping frame");
             }
             return false;
         }
 
         public void ReceiveFrame(EthernetFrame frame)
         {
-            this.Log(LogLevel.Noisy, "Received frame with length {0} bytes", frame.Bytes.Length);
-            packetQueue.Enqueue(frame);
-            IRQ.Set();
-            IRQ.Unset();
+            if(LinkUp)
+            {
+                this.Log(LogLevel.Noisy, "Received frame with length {0} bytes", frame.Bytes.Length);
+                packetQueue.Enqueue(frame);
+                IRQ.Set();
+                IRQ.Unset();
+            }
+            else
+            {
+                this.Log(LogLevel.Noisy, "Link is down, dropping received frame");
+            }
         }
 
         public override void Reset()
         {
             MAC = new MACAddress();
+            LinkUp = false;
             packetQueue.Clear();
         }
+
+        public GPIO IRQ { get; private set; }
 
         public bool FrameAvailable => packetQueue.Count > 0;
 
         public MACAddress MAC { get; set; }
 
-        public GPIO IRQ { get; private set; }
-
         public event Action<EthernetFrame> FrameReady;
+
+        public bool LinkUp;
 
         private readonly Queue<EthernetFrame> packetQueue = new Queue<EthernetFrame>();
     }
